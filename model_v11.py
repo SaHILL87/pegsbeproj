@@ -466,7 +466,7 @@ class ProteinGNNv11(nn.Module):
 
     def get_embedding_regularization_loss(self) -> torch.Tensor:
         if self.use_label_embed:
-            mf_l2 = torch.norm(self.classifier.head_mf.label_emb,d p=2)
+            mf_l2 = torch.norm(self.classifier.head_mf.label_emb, p=2)
             bp_l2 = torch.norm(self.classifier.head_bp.label_emb, p=2)
             cc_l2 = torch.norm(self.classifier.head_cc.label_emb, p=2)
             return (mf_l2 + bp_l2 + cc_l2) / 3.0

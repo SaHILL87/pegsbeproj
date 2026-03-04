@@ -314,7 +314,7 @@ class TermPURiskEstimator(nn.Module):
         super().__init__()
         # π_t: class prior per GO term — P(Y_t = 1)
         if prior is not None:
-            self.register_buffer('prior', prior.float().clamp(1e-4, 1.0))
+            self.register_buffer('prior', prior.float().clamp(0.01, 1.0))
         else:
             # Default: uniform prior 0.1 (will be overridden before training)
             self.register_buffer('prior', torch.full((n_labels,), 0.1))
@@ -600,12 +600,17 @@ class HPUGOLoss(nn.Module):
         # 1. Per-term risk
         per_term_risk = pu_estimator(logits, labels, use_pu=self.use_pu)  # [K]
 
-        # 2. Uncertainty weighting
+        # 2. Uncertainty weighting (Kendall & Gal, 2017)
         if self.use_uncertainty and log_var is not None:
-            var = torch.exp(log_var)            # [B, K]
-            var_mean = var.mean(dim=0)           # [K] average variance per term
-            # L_t = R_t / σ²_t + log σ²_t
-            per_term_loss = per_term_risk / (var_mean + 1e-7) + log_var.mean(dim=0)
+            # Clamp log_var to prevent extreme values
+            log_var_clamped = log_var.clamp(-6.0, 6.0)       # [B, K]
+            precision = torch.exp(-log_var_clamped)            # [B, K]  = 1/sigma^2
+            precision_mean = precision.mean(dim=0)             # [K]
+            log_var_mean = log_var_clamped.mean(dim=0)         # [K]
+            # L_t = 0.5 * (R_t * precision + log_var)
+            per_term_loss = 0.5 * (per_term_risk * precision_mean + log_var_mean)
+            # Floor: don't let uncertainty make total loss negative
+            per_term_loss = torch.clamp(per_term_loss, min=0.0)
         else:
             per_term_loss = per_term_risk        # [K]
 
