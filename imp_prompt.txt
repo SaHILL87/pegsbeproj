@@ -1,0 +1,1826 @@
+
+You are a senior machine learning researcher specializing in protein function prediction and graph neural networks.
+
+I want you to design and implement a full research-grade pipeline for a novel framework:
+
+HPUGO — Hierarchical Positive–Unlabeled Graph Learning for Protein Function Prediction.
+
+This is NOT a toy implementation. It must be publication-level, modular, and reproducible.
+
+🎯 Problem Definition
+
+We are solving:
+
+Protein → Gene Ontology (GO) multi-label prediction.
+
+Challenges:
+
+Extreme multi-label classification (thousands of GO terms)
+
+Directed Acyclic Graph (DAG) hierarchy constraints
+
+Long-tailed label distribution
+
+Positive–Unlabeled (PU) annotations (missing labels are NOT true negatives)
+
+Annotation uncertainty
+
+Need for CAFA-style evaluation (Fmax, Smin, AUPR)
+
+🧠 Required Innovations (Must Implement)
+
+The framework must include ALL of the following components:
+
+1️⃣ Term-Specific Positive–Unlabeled Risk Estimation
+
+Implement unbiased PU risk estimator per GO term:
+
+R_t(f) = π_t E_P[ℓ(f,1)] + E_U[ℓ(f,0)] − π_t E_P[ℓ(f,0)]
+
+Requirements:
+
+Estimate class prior π_t
+
+Handle multi-label setting
+
+Avoid negative risk (use non-negative correction)
+
+2️⃣ Hierarchical DAG Constraint Module
+
+Implement hierarchy enforcement:
+
+p(child) ≤ p(parent)
+
+Either via:
+
+Lagrangian penalty
+
+Or projection layer
+
+Or differentiable max propagation
+
+Must be mathematically correct and scalable.
+
+3️⃣ Dynamic Long-Tail Adaptive Weighting
+
+Instead of static head/tail splits:
+
+Compute per-term difficulty score (moving average loss)
+
+Combine with inverse frequency
+
+Adaptively reweight loss each epoch
+
+4️⃣ Uncertainty Modeling
+
+Model aleatoric uncertainty:
+
+For each GO term predict:
+
+μ_t (logit)
+
+log σ_t²
+
+Loss:
+L_t = (PU_risk / σ²) + log σ²
+
+5️⃣ Graph Neural Network Backbone
+
+Use:
+
+ESM residue embeddings (1280-dim)
+
+Contact graph (8Å Cα threshold)
+
+Multi-layer GNN (GINE or GAT)
+
+Global pooling
+
+Label graph refinement (optional)
+
+Make it VRAM-efficient (12GB vram on rtx 3060 and machine ram 32gb compatible).
+
+🏗 Required Output
+
+Provide:
+
+Full project folder structure
+
+PyTorch implementation of:
+
+Dataset class
+
+Model
+
+PU loss
+
+Hierarchical constraint module
+
+Adaptive weighting
+
+Uncertainty head
+
+Training loop
+
+Evaluation pipeline (Fmax, Smin, AUPR)
+
+Ablation flags (to disable each component)
+
+Clear math explanation for each loss
+
+Computational complexity analysis
+
+Suggested hyperparameters
+
+Experiment plan for publication
+
+⚙ Constraints
+
+Must handle 5k+ GO terms
+
+Must be numerically stable
+
+Avoid memory blow-up
+
+Must support mixed precision
+
+Must support multi-label batched training
+
+📊 Evaluation Requirements
+
+Implement:
+
+Fmax (protein-centric)
+
+Smin (information content weighted)
+
+AUPR
+
+Expected Calibration Error (ECE)
+
+Also include experiment to simulate missing annotations:
+
+Randomly drop 30% positives
+
+Compare robustness
+
+📈 Deliverables
+
+Structure output as:
+
+Mathematical formulation
+
+Architecture diagram (textual)
+
+Loss derivation
+
+Implementation
+
+Training plan
+
+Ablation plan
+		
+Publication positioning
+
+Be precise. No fluff. No vague language.
+
+
+Provide theoretical justification section suitable for journal submission.
+
+This iterative refinement is critical.
+
+If you want, I can also:
+
+• Design a lighter MSc-level version
+• Or design an even more mathematically aggressive framework
+• Or help you write the actual paper outline
+
+
+Now we move from “idea” to formal mathematical framework.
+I’ll give you the full mathematical formulation required for a journal-level method.
+
+We’ll build:
+
+HPUGO — Hierarchical Positive–Unlabeled Graph Optimization
+
+Step-by-step, clean and publication-ready.
+
+1️⃣ Problem Formulation
+
+Let:
+
+𝑥
+𝑖
+x
+i
+	​
+
+ = protein 
+𝑖
+i
+
+𝐺
+𝑖
+=
+(
+𝑉
+𝑖
+,
+𝐸
+𝑖
+)
+G
+i
+	​
+
+=(V
+i
+	​
+
+,E
+i
+	​
+
+) = structure graph
+
+𝑇
+=
+{
+1
+,
+…
+,
+𝐾
+}
+T={1,…,K} = GO terms
+
+𝑦
+𝑖
+𝑡
+∈
+{
+0
+,
+1
+}
+y
+it
+	​
+
+∈{0,1}
+
+But crucially:
+
+𝑦
+𝑖
+𝑡
+=
+1
+⇒
+𝑐
+𝑜
+𝑛
+𝑓
+𝑖
+𝑟
+𝑚
+𝑒
+𝑑
+𝑝
+𝑜
+𝑠
+𝑖
+𝑡
+𝑖
+𝑣
+𝑒
+y
+it
+	​
+
+=1⇒confirmedpositive
+𝑦
+𝑖
+𝑡
+=
+0
+⇒
+unlabeled (not true negative)
+y
+it
+	​
+
+=0⇒unlabeled (not true negative)
+
+So training data is:
+
+𝐷
+=
+{
+(
+𝑥
+𝑖
+,
+𝑦
+𝑖
+)
+}
+𝑖
+=
+1
+𝑁
+D={(x
+i
+	​
+
+,y
+i
+	​
+
+)}
+i=1
+N
+	​
+
+
+Multi-label, extreme, hierarchical, PU.
+
+2️⃣ Model
+
+Let the neural network output logits:
+
+𝑓
+𝜃
+(
+𝑥
+𝑖
+)
+=
+𝑧
+𝑖
+∈
+𝑅
+𝐾
+f
+θ
+	​
+
+(x
+i
+	​
+
+)=z
+i
+	​
+
+∈R
+K
+
+Probabilities:
+
+𝑝
+𝑖
+𝑡
+=
+𝜎
+(
+𝑧
+𝑖
+𝑡
+)
+p
+it
+	​
+
+=σ(z
+it
+	​
+
+)
+
+Where:
+
+𝜎
+(
+𝑧
+)
+=
+1
+1
++
+𝑒
+−
+𝑧
+σ(z)=
+1+e
+−z
+1
+	​
+
+
+If modeling uncertainty:
+
+𝑓
+𝜃
+(
+𝑥
+𝑖
+)
+→
+(
+𝜇
+𝑖
+𝑡
+,
+log
+⁡
+𝜎
+𝑖
+𝑡
+2
+)
+f
+θ
+	​
+
+(x
+i
+	​
+
+)→(μ
+it
+	​
+
+,logσ
+it
+2
+	​
+
+)
+3️⃣ Positive–Unlabeled Risk Estimation
+
+For each GO term 
+𝑡
+t:
+
+Let:
+
+𝑃
+𝑡
+=
+{
+𝑖
+:
+𝑦
+𝑖
+𝑡
+=
+1
+}
+P
+t
+	​
+
+={i:y
+it
+	​
+
+=1}
+
+𝑈
+𝑡
+=
+{
+𝑖
+:
+𝑦
+𝑖
+𝑡
+=
+0
+}
+U
+t
+	​
+
+={i:y
+it
+	​
+
+=0}
+
+Let class prior:
+
+𝜋
+𝑡
+=
+𝑃
+(
+𝑌
+𝑡
+=
+1
+)
+π
+t
+	​
+
+=P(Y
+t
+	​
+
+=1)
+
+True risk for binary classifier:
+
+𝑅
+𝑡
+(
+𝑓
+)
+=
+𝜋
+𝑡
+𝐸
+𝑃
+𝑡
+[
+ℓ
+(
+𝑓
+(
+𝑥
+)
+,
+1
+)
+]
++
+(
+1
+−
+𝜋
+𝑡
+)
+𝐸
+𝑁
+𝑡
+[
+ℓ
+(
+𝑓
+(
+𝑥
+)
+,
+0
+)
+]
+R
+t
+	​
+
+(f)=π
+t
+	​
+
+E
+P
+t
+	​
+
+	​
+
+[ℓ(f(x),1)]+(1−π
+t
+	​
+
+)E
+N
+t
+	​
+
+	​
+
+[ℓ(f(x),0)]
+
+But we do not observe 
+𝑁
+𝑡
+N
+t
+	​
+
+.
+
+Using PU decomposition:
+
+𝐸
+𝑋
+[
+ℓ
+(
+𝑓
+,
+0
+)
+]
+=
+𝜋
+𝑡
+𝐸
+𝑃
+𝑡
+[
+ℓ
+(
+𝑓
+,
+0
+)
+]
++
+(
+1
+−
+𝜋
+𝑡
+)
+𝐸
+𝑁
+𝑡
+[
+ℓ
+(
+𝑓
+,
+0
+)
+]
+E
+X
+	​
+
+[ℓ(f,0)]=π
+t
+	​
+
+E
+P
+t
+	​
+
+	​
+
+[ℓ(f,0)]+(1−π
+t
+	​
+
+)E
+N
+t
+	​
+
+	​
+
+[ℓ(f,0)]
+
+Rearranging:
+
+(
+1
+−
+𝜋
+𝑡
+)
+𝐸
+𝑁
+𝑡
+[
+ℓ
+(
+𝑓
+,
+0
+)
+]
+=
+𝐸
+𝑈
+𝑡
+[
+ℓ
+(
+𝑓
+,
+0
+)
+]
+−
+𝜋
+𝑡
+𝐸
+𝑃
+𝑡
+[
+ℓ
+(
+𝑓
+,
+0
+)
+]
+(1−π
+t
+	​
+
+)E
+N
+t
+	​
+
+	​
+
+[ℓ(f,0)]=E
+U
+t
+	​
+
+	​
+
+[ℓ(f,0)]−π
+t
+	​
+
+E
+P
+t
+	​
+
+	​
+
+[ℓ(f,0)]
+
+So unbiased PU risk:
+
+𝑅
+𝑡
+𝑃
+𝑈
+(
+𝑓
+)
+=
+𝜋
+𝑡
+𝐸
+𝑃
+𝑡
+[
+ℓ
+(
+𝑓
+,
+1
+)
+]
++
+𝐸
+𝑈
+𝑡
+[
+ℓ
+(
+𝑓
+,
+0
+)
+]
+−
+𝜋
+𝑡
+𝐸
+𝑃
+𝑡
+[
+ℓ
+(
+𝑓
+,
+0
+)
+]
+R
+t
+PU
+	​
+
+(f)=π
+t
+	​
+
+E
+P
+t
+	​
+
+	​
+
+[ℓ(f,1)]+E
+U
+t
+	​
+
+	​
+
+[ℓ(f,0)]−π
+t
+	​
+
+E
+P
+t
+	​
+
+	​
+
+[ℓ(f,0)]
+Non-Negative Correction
+
+To prevent negative empirical risk:
+
+𝑅
+𝑡
+𝑛
+𝑛
+𝑃
+𝑈
+=
+𝜋
+𝑡
+𝑅
+^
+𝑃
+𝑡
++
++
+max
+⁡
+(
+0
+,
+𝑅
+^
+𝑈
+𝑡
+−
+−
+𝜋
+𝑡
+𝑅
+^
+𝑃
+𝑡
+−
+)
+R
+t
+nnPU
+	​
+
+=π
+t
+	​
+
+R
+^
+P
+t
+	​
+
++
+	​
+
++max(0,
+R
+^
+U
+t
+	​
+
+−
+	​
+
+−π
+t
+	​
+
+R
+^
+P
+t
+	​
+
+−
+	​
+
+)
+
+Where:
+
+𝑅
+^
+𝑃
+𝑡
++
+=
+1
+∣
+𝑃
+𝑡
+∣
+∑
+𝑖
+∈
+𝑃
+𝑡
+ℓ
+(
+𝑝
+𝑖
+𝑡
+,
+1
+)
+R
+^
+P
+t
+	​
+
++
+	​
+
+=
+∣P
+t
+	​
+
+∣
+1
+	​
+
+i∈P
+t
+	​
+
+∑
+	​
+
+ℓ(p
+it
+	​
+
+,1)
+𝑅
+^
+𝑃
+𝑡
+−
+=
+1
+∣
+𝑃
+𝑡
+∣
+∑
+𝑖
+∈
+𝑃
+𝑡
+ℓ
+(
+𝑝
+𝑖
+𝑡
+,
+0
+)
+R
+^
+P
+t
+	​
+
+−
+	​
+
+=
+∣P
+t
+	​
+
+∣
+1
+	​
+
+i∈P
+t
+	​
+
+∑
+	​
+
+ℓ(p
+it
+	​
+
+,0)
+𝑅
+^
+𝑈
+𝑡
+−
+=
+1
+∣
+𝑈
+𝑡
+∣
+∑
+𝑖
+∈
+𝑈
+𝑡
+ℓ
+(
+𝑝
+𝑖
+𝑡
+,
+0
+)
+R
+^
+U
+t
+	​
+
+−
+	​
+
+=
+∣U
+t
+	​
+
+∣
+1
+	​
+
+i∈U
+t
+	​
+
+∑
+	​
+
+ℓ(p
+it
+	​
+
+,0)
+
+This is theoretically grounded (Kiryo et al., nnPU).
+
+4️⃣ Multi-Label Total PU Risk
+𝑅
+𝑃
+𝑈
+(
+𝑓
+)
+=
+∑
+𝑡
+=
+1
+𝐾
+𝑅
+𝑡
+𝑛
+𝑛
+𝑃
+𝑈
+(
+𝑓
+)
+R
+PU
+(f)=
+t=1
+∑
+K
+	​
+
+R
+t
+nnPU
+	​
+
+(f)
+
+This replaces BCE or focal loss entirely.
+
+5️⃣ Hierarchical Constraint
+
+GO is a Directed Acyclic Graph.
+
+Let 
+(
+𝑐
+,
+𝑝
+)
+∈
+𝐸
+𝐺
+𝑂
+(c,p)∈E
+GO
+	​
+
+ denote child-parent edges.
+
+Constraint:
+
+𝑝
+𝑖
+𝑐
+≤
+𝑝
+𝑖
+𝑝
+p
+ic
+	​
+
+≤p
+ip
+	​
+
+
+Soft penalty:
+
+𝐿
+ℎ
+𝑖
+𝑒
+𝑟
+=
+∑
+𝑖
+=
+1
+𝑁
+∑
+(
+𝑐
+,
+𝑝
+)
+max
+⁡
+(
+0
+,
+𝑝
+𝑖
+𝑐
+−
+𝑝
+𝑖
+𝑝
+)
+L
+hier
+	​
+
+=
+i=1
+∑
+N
+	​
+
+(c,p)
+∑
+	​
+
+max(0,p
+ic
+	​
+
+−p
+ip
+	​
+
+)
+
+Differentiable.
+
+Alternative projection operator:
+
+Define:
+
+𝑝
+~
+𝑖
+𝑡
+=
+max
+⁡
+𝑎
+∈
+𝐴
+𝑛
+𝑐
+𝑒
+𝑠
+𝑡
+𝑜
+𝑟
+𝑠
+(
+𝑡
+)
+𝑝
+𝑖
+𝑎
+p
+~
+	​
+
+it
+	​
+
+=
+a∈Ancestors(t)
+max
+	​
+
+p
+ia
+	​
+
+
+Ensures strict DAG consistency.
+
+6️⃣ Long-Tail Adaptive Weighting
+
+Let frequency:
+
+𝑓
+𝑟
+𝑒
+𝑞
+𝑡
+=
+∣
+𝑃
+𝑡
+∣
+𝑁
+freq
+t
+	​
+
+=
+N
+∣P
+t
+	​
+
+∣
+	​
+
+
+Define inverse-frequency term:
+
+𝛼
+𝑡
+=
+1
+𝑓
+𝑟
+𝑒
+𝑞
+𝑡
++
+𝜖
+α
+t
+	​
+
+=
+freq
+t
+	​
+
++ϵ
+	​
+
+1
+	​
+
+
+Dynamic difficulty:
+
+𝑑
+𝑡
+(
+𝑒
+𝑝
+𝑜
+𝑐
+ℎ
+)
+=
+𝛽
+𝑑
+𝑡
+(
+𝑒
+𝑝
+𝑜
+𝑐
+ℎ
+−
+1
+)
++
+(
+1
+−
+𝛽
+)
+𝑅
+𝑡
+𝑃
+𝑈
+d
+t
+(epoch)
+	​
+
+=βd
+t
+(epoch−1)
+	​
+
++(1−β)R
+t
+PU
+	​
+
+
+Total weight:
+
+𝑤
+𝑡
+=
+𝛼
+𝑡
+⋅
+𝑑
+𝑡
+𝑑
+ˉ
+w
+t
+	​
+
+=α
+t
+	​
+
+⋅
+d
+ˉ
+d
+t
+	​
+
+	​
+
+
+Final weighted PU risk:
+
+𝑅
+𝑤
+𝑒
+𝑖
+𝑔
+ℎ
+𝑡
+𝑒
+𝑑
+=
+∑
+𝑡
+=
+1
+𝐾
+𝑤
+𝑡
+𝑅
+𝑡
+𝑛
+𝑛
+𝑃
+𝑈
+R
+weighted
+=
+t=1
+∑
+K
+	​
+
+w
+t
+	​
+
+R
+t
+nnPU
+	​
+
+
+This replaces static head/tail ensemble.
+
+7️⃣ Uncertainty Modeling
+
+Predict:
+
+(
+𝜇
+𝑖
+𝑡
+,
+𝑠
+𝑖
+𝑡
+)
+(μ
+it
+	​
+
+,s
+it
+	​
+
+)
+
+Where:
+
+𝜎
+𝑖
+𝑡
+2
+=
+𝑒
+𝑠
+𝑖
+𝑡
+σ
+it
+2
+	​
+
+=e
+s
+it
+	​
+
+
+Heteroscedastic PU loss:
+
+𝐿
+𝑖
+𝑡
+=
+𝑅
+𝑖
+𝑡
+𝑃
+𝑈
+𝜎
+𝑖
+𝑡
+2
++
+log
+⁡
+𝜎
+𝑖
+𝑡
+2
+L
+it
+	​
+
+=
+σ
+it
+2
+	​
+
+R
+it
+PU
+	​
+
+	​
+
++logσ
+it
+2
+	​
+
+
+Total:
+
+𝐿
+𝑢
+𝑛
+𝑐
+𝑒
+𝑟
+𝑡
+𝑎
+𝑖
+𝑛
+𝑡
+𝑦
+=
+∑
+𝑡
+=
+1
+𝐾
+𝑤
+𝑡
+(
+𝑅
+𝑡
+𝑛
+𝑛
+𝑃
+𝑈
+𝜎
+𝑡
+2
++
+log
+⁡
+𝜎
+𝑡
+2
+)
+L
+uncertainty
+=
+t=1
+∑
+K
+	​
+
+w
+t
+	​
+
+(
+σ
+t
+2
+	​
+
+R
+t
+nnPU
+	​
+
+	​
+
++logσ
+t
+2
+	​
+
+)
+
+This encourages:
+
+• High variance for noisy rare terms
+• Low variance for confident head terms
+
+Improves calibration and Smin.
+
+8️⃣ Final Unified Objective
+𝐿
+=
+∑
+𝑡
+=
+1
+𝐾
+𝑤
+𝑡
+(
+𝑅
+𝑡
+𝑛
+𝑛
+𝑃
+𝑈
+𝜎
+𝑡
+2
++
+log
+⁡
+𝜎
+𝑡
+2
+)
++
+𝜆
+𝐿
+ℎ
+𝑖
+𝑒
+𝑟
+L=
+t=1
+∑
+K
+	​
+
+w
+t
+	​
+
+(
+σ
+t
+2
+	​
+
+R
+t
+nnPU
+	​
+
+	​
+
++logσ
+t
+2
+	​
+
+)+λL
+hier
+	​
+
+	​
+
+
+This is:
+
+• PU-aware
+• Long-tail adaptive
+• Uncertainty-calibrated
+• Hierarchy-consistent
+
+That is mathematically coherent.
+
+9️⃣ Gradient Structure
+
+Derivative of nnPU term:
+
+If inside max is active:
+
+∂
+𝑅
+𝑡
+𝑛
+𝑛
+𝑃
+𝑈
+∂
+𝑧
+=
+𝜋
+𝑡
+∂
+ℓ
++
+∂
+𝑧
++
+∂
+ℓ
+−
+∂
+𝑧
+−
+𝜋
+𝑡
+∂
+ℓ
+−
+∂
+𝑧
+∂z
+∂R
+t
+nnPU
+	​
+
+	​
+
+=π
+t
+	​
+
+∂z
+∂ℓ
++
+	​
+
++
+∂z
+∂ℓ
+−
+	​
+
+−π
+t
+	​
+
+∂z
+∂ℓ
+−
+	​
+
+
+If inactive:
+only positive term contributes.
+
+This naturally suppresses false-negative gradients.
+
+🔟 Complexity
+
+Let:
+
+N = proteins
+
+K = GO terms
+
+E = GO edges
+
+PU computation:
+
+𝑂
+(
+𝑁
+𝐾
+)
+O(NK)
+
+Hierarchy penalty:
+
+𝑂
+(
+𝑁
+∣
+𝐸
+∣
+)
+O(N∣E∣)
+
+Still linear in label graph.
+
+No explosion.
+
+1️⃣1️⃣ Theoretical Contributions
+
+You can formally claim:
+
+Unbiased PU risk for multi-label hierarchical prediction
+
+Constrained optimization over DAG
+
+Adaptive long-tail boosting inside risk minimization
+
+Heteroscedastic uncertainty for GO prediction
