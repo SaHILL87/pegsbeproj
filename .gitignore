@@ -1,0 +1,49 @@
+# Python cache and local environments
+__pycache__/
+*.py[cod]
+*.pyd
+*.so
+.venv/
+venv/
+env/
+
+# IDE and notebook metadata
+.ipynb_checkpoints/
+.vscode/
+
+# Large generated outputs and experiment artifacts
+output/
+output_all/
+output_sage/
+output_v*/
+
+# Model checkpoints/logs (can exist in multiple output roots)
+**/checkpoints/
+**/checkpoints_*/
+**/logs/
+
+# Large model and embedding artifacts
+*.pt
+*.pth
+*.ckpt
+*.bin
+*.onnx
+*.h5
+*.hdf5
+*.npy
+*.npz
+
+# Large raw data / extracted files
+pdbs/
+annotations/go-basic.obo
+annotations/nrPDB-GO_2019.06.18_annot.tsv
+
+# Compressed artifacts
+*.zip
+*.tar
+*.tar.gz
+*.tgz
+*.7z
+*.rar
+
+__pycache__/

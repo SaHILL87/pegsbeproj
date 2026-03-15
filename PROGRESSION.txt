@@ -1,0 +1,164 @@
+Protein Function Prediction Project - Progression Summary
+=========================================================
+
+This document summarizes the end-to-end progression of the project, in
+chronological order, capturing the hypotheses, changes tried, and results
+reported in the repository documentation.
+
+0) Project foundation (pipeline + data)
+--------------------------------------
+Goal:
+- Predict GO term labels (MF/BP/CC) from protein structure graphs.
+
+Core pipeline (run_pipeline.py):
+- Subset selection from PDBs using GO coverage.
+- PDB -> PyTorch Geometric graph conversion.
+- Model training with checkpointing.
+- Evaluation with Fmax/AUPRC and predictions.
+
+Baseline graph construction (v2 family):
+- Nodes: amino acids (20-dim one-hot initially).
+- Edges: distance-based, RBF-expanded scalar distance features.
+- Graph size constraints and memory safeguards.
+
+1) v2 Baseline (StableProteinGNN)
+--------------------------------
+Purpose:
+- Establish a stable, reproducible baseline with GINEConv + edge features.
+
+Architecture:
+- 3x GINEConv blocks with residuals.
+- Edge features: RBF-expanded distance.
+- Global mean pooling.
+- Separate heads for MF/BP/CC.
+
+Training protocol (baseline):
+- AdamW, lr=0.001, weight_decay=1e-4 (or 1e-2 in later experiments).
+- Batch size 4, grad accumulation 8 (effective batch 32).
+- ReduceLROnPlateau scheduler, early stopping.
+
+Reported performance (note: two baseline sets exist in docs):
+- "Estimated/early" v2 numbers: MF 0.36, BP 0.27, CC 0.36, Combined 0.30.
+- "Actual test" v2 numbers (recommended canonical):
+  MF 0.3146, BP 0.2174, CC 0.2859, Combined 0.2431.
+  Source: output/checkpoints/test_results.json (per V2_METRICS_CLARIFICATION).
+
+Key takeaway:
+- v2 is the stable reference for all A/B comparisons.
+
+2) GraphSAGE A/B test (architecture change)
+-------------------------------------------
+Purpose:
+- Test if GraphSAGE aggregation outperforms GINEConv.
+
+Change:
+- Replace GINEConv with SAGEConv (no edge features).
+- All other settings unchanged.
+
+Outcome:
+- Underperformed GINEConv in reported tests.
+- Conclusion: Edge-conditioned message passing is critical.
+
+3) v3 Enhanced training (loss changes)
+-------------------------------------
+Purpose:
+- Address class imbalance and BP dominance via loss and bias changes.
+
+Changes:
+- Ontology-aware loss weighting (MF 1.0, CC 0.7, BP 0.5).
+- Asymmetric Loss (ASL) instead of BCE.
+- Class-prior bias initialization in output heads.
+
+Outcome:
+- Large regression vs v2 baseline.
+- Early stopping around epoch 35.
+- Conclusion: combined changes hurt; needs ablations/tuning.
+
+4) v4 Physicochemical node features
+-----------------------------------
+Purpose:
+- Enrich amino-acid node features with 8 physicochemical properties.
+
+Change:
+- 20-dim one-hot -> 28-dim (one-hot + physico features).
+- Architecture and hyperparameters unchanged.
+
+Outcome:
+- Significant drop across all ontologies.
+- Decision: reject v4 and revert to baseline.
+
+5) v5 Pretrained residue embeddings (ESM-2)
+-------------------------------------------
+Purpose:
+- Improve node representations using pretrained language model embeddings.
+
+Change:
+- One-hot replaced with 1280-dim ESM-2 embeddings.
+- Single linear projection to 128-dim before GINEConv.
+- All other settings unchanged.
+
+Outcome:
+- Documentation indicates a major improvement (SOTA).
+- Reported in V2_METRICS_CLARIFICATION as:
+  MF 0.806, BP 0.678, CC 0.823, Combined 0.715.
+- Decision rule in V5 report: adopt if Combined or MF improves by >= 0.03.
+
+Notes:
+- V5 report lists results as TBD, but clarification doc provides values.
+
+6) v6 Learnable embeddings from scratch
+---------------------------------------
+Purpose:
+- Learn amino-acid embeddings without external pretrained models.
+
+Change:
+- Replace one-hot with trainable embedding table (20 -> 64 -> 128).
+- Dropout on embeddings (0.1), optional L2 regularization.
+- GINEConv and training protocol unchanged.
+
+Outcome:
+- Reported to be close to baseline (slightly below v2 test numbers).
+- Interpretation: learned embeddings match baseline but do not surpass it.
+
+7) v7 Geometric edge features
+-----------------------------
+Purpose:
+- Add explicit 3D geometry to edges beyond scalar distance.
+
+Change:
+- Edge features expanded to 6 dims:
+  distance, direction vector (x,y,z), angle mean, angle std.
+- Edge encoder: RBF for distance + MLP to 32-dim.
+- GINEConv architecture otherwise unchanged.
+
+Outcome:
+- Documented improvements in deeper v7 variants.
+- v7-4layers outperformed v7-5gb (larger dataset) by ~0.09 Combined Fmax.
+- Key takeaway: geometry + depth beats simply adding more data.
+
+8) v8 Controlled GAT ablation
+-----------------------------
+Purpose:
+- Test if attention-based message passing adds value on top of geometric edges.
+
+Change:
+- ONLY the middle layer (layer 2) replaced with GATConv:
+  GINEConv -> GATConv -> GINEConv
+- GAT uses 4 heads, 32 dims per head (concat to 128).
+- GAT ignores edge features by design for controlled ablation.
+- Training hyperparameters fixed to match v7.
+
+Outcome:
+- v8 is a controlled experiment to isolate attention effects.
+- Results should be compared directly against v7.
+
+Summary timeline (high-level)
+-----------------------------
+- v2: Stable GINEConv baseline (edge-aware) established.
+- GraphSAGE: Worse; confirms edge features are critical.
+- v3: Loss/imbalance tweaks regressed; multi-change experiment failed.
+- v4: Physicochemical features regressed; revert to baseline.
+- v5: Pretrained ESM-2 embeddings show large gains (SOTA in docs).
+- v6: Learnable embeddings from scratch roughly match baseline.
+- v7: Geometric edge features improve performance; depth matters.
+- v8: Controlled GAT ablation to isolate attention benefits.
