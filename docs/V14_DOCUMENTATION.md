@@ -292,7 +292,61 @@ The GO DAG encodes ontological relationships (is_a, part_of) between GO terms. B
 
 ---
 
-## 6. Usage
+## 6. Experimental Results (Current Run)
+
+The following results are from:
+
+- `output_v14/checkpoints/test_results.json`
+- `output_v13/checkpoints/test_results.json`
+- `output_v14/v14_comparison.json`
+
+### Run Summary
+
+| Item                     | Value   |
+| ------------------------ | ------- |
+| Best epoch (v14)         | 67      |
+| ESM2 test coverage       | 100%    |
+| ESM2 dim                 | 1280    |
+| Chain-aware pooling      | Enabled |
+| Label graph refinement   | Enabled |
+| Learned label-graph gate | 0.5286  |
+
+### v14 Test Metrics
+
+| Ontology | Fmax Global | Fmax Per-Class (Raw) | Fmax Per-Class (Propagated) | Micro-AUPRC |
+| -------- | ----------: | -------------------: | --------------------------: | ----------: |
+| MF       |      0.7718 |               0.7690 |                      0.7639 |      0.7909 |
+| BP       |      0.5630 |               0.6653 |                      0.6580 |      0.5391 |
+| CC       |      0.5088 |               0.5617 |                      0.5617 |      0.4511 |
+| Combined |      0.6145 |               0.6653 |                      0.6612 |           - |
+
+### Comparison vs v13
+
+| Metric                     |    v13 |    v14 | Delta (v14 - v13) |
+| -------------------------- | -----: | -----: | ----------------: |
+| MF Fmax (propagated)       | 0.7696 | 0.7639 |           -0.0058 |
+| BP Fmax (propagated)       | 0.6707 | 0.6580 |           -0.0127 |
+| CC Fmax (propagated)       | 0.5653 | 0.5617 |           -0.0036 |
+| Combined Fmax (best)       | 0.6710 | 0.6653 |           -0.0057 |
+| Combined Fmax (propagated) | 0.6685 | 0.6612 |           -0.0073 |
+
+### Observations
+
+- On this run, v14 did not outperform v13 on the primary Fmax metrics.
+- Propagation slightly decreased the combined score for v14 (`0.6653 -> 0.6612`), while the model kept full ESM2 coverage.
+- The learned refinement gate converged to ~0.53, indicating the label graph branch remained active rather than collapsing to zero.
+- This suggests the current v14 setup is functioning, but needs hyperparameter tuning to convert label-graph refinement into net accuracy gains.
+
+### Suggested Follow-up Tuning (Accuracy-Focused)
+
+- Reduce refinement strength early in training by initializing gate lower (e.g., -1.5 to -2.0 before sigmoid).
+- Sweep `label_graph_dim` in {32, 64, 96} and `label_graph_layers` in {1, 2}.
+- Lower label-graph dropout to 0.05 for MF/BP-heavy runs, keep 0.1 for general runs.
+- Evaluate with and without post-hoc ancestor propagation for model selection (not only reporting).
+
+---
+
+## 7. Usage
 
 ### Full Training Pipeline
 

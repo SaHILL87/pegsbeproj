@@ -338,6 +338,9 @@ def get_dataloaders_v11(
     val_ratio: float = 0.1,
     test_ratio: float = 0.1,
     seed: int = 42,
+    train_split_file: Optional[str] = None,
+    valid_split_file: Optional[str] = None,
+    test_split_file: Optional[str] = None,
     max_nodes: int = 2000,
     max_edges: int = 60000,
     pin_memory: bool = True,
@@ -362,6 +365,9 @@ def get_dataloaders_v11(
         num_workers: DataLoader workers
         train_ratio/val_ratio/test_ratio: Split ratios
         seed: Random seed for reproducibility
+        train_split_file/valid_split_file/test_split_file:
+            Optional split files (one ID per line). If all are available,
+            these are used instead of random splitting.
         max_nodes/max_edges: Graph size limits
         pin_memory: Pin memory for GPU transfer
 
@@ -405,10 +411,79 @@ def get_dataloaders_v11(
 
     print(f"Total graph IDs (v11 PDB-level): {len(graph_ids)}")
 
-    # Create splits (same seed → same split as v10 for fair comparison)
-    train_ids, val_ids, test_ids = create_data_splits(
-        graph_ids, train_ratio, val_ratio, test_ratio, seed
-    )
+    # Resolve split files (explicit args first, then auto-detect common names)
+    ann_path = Path(annotation_file)
+    if train_split_file is None:
+        auto_train = ann_path.parent / 'nrPDB-GO_2019.06.18_train.txt'
+        if auto_train.exists():
+            train_split_file = str(auto_train)
+    if valid_split_file is None:
+        auto_valid = ann_path.parent / 'nrPDB-GO_2019.06.18_valid.txt'
+        if auto_valid.exists():
+            valid_split_file = str(auto_valid)
+    if test_split_file is None:
+        auto_test = ann_path.parent / 'nrPDB-GO_2019.06.18_test.txt'
+        if auto_test.exists():
+            test_split_file = str(auto_test)
+
+    split_files_ready = all([train_split_file, valid_split_file, test_split_file])
+
+    if split_files_ready:
+        available_ids = set(graph_ids)
+
+        def _read_split_ids(path: str) -> List[str]:
+            ids = []
+            with open(path, 'r') as f:
+                for line in f:
+                    value = line.strip()
+                    if not value:
+                        continue
+                    # Files can contain chain IDs (e.g., 4MID-A).
+                    # v10/v11 graphs are PDB-level IDs, so use prefix.
+                    pdb_id = value.split('-', 1)[0]
+                    ids.append(pdb_id)
+            return ids
+
+        raw_train = _read_split_ids(train_split_file)
+        raw_valid = _read_split_ids(valid_split_file)
+        raw_test = _read_split_ids(test_split_file)
+
+        # De-duplicate while preserving order, then keep only available graph IDs
+        def _unique_and_filter(ids: List[str]) -> List[str]:
+            seen = set()
+            out = []
+            for gid in ids:
+                if gid in seen:
+                    continue
+                seen.add(gid)
+                if gid in available_ids:
+                    out.append(gid)
+            return out
+
+        train_ids = _unique_and_filter(raw_train)
+        val_ids = _unique_and_filter(raw_valid)
+        test_ids = _unique_and_filter(raw_test)
+
+        print(f"Using provided split files:")
+        print(f"  train: {train_split_file}")
+        print(f"  valid: {valid_split_file}")
+        print(f"  test:  {test_split_file}")
+        print(
+            f"  Resolved splits (after PDB mapping & graph filtering): "
+            f"train={len(train_ids)}, val={len(val_ids)}, test={len(test_ids)}"
+        )
+
+        if min(len(train_ids), len(val_ids), len(test_ids)) == 0:
+            print("[WARN] At least one provided split became empty after filtering.")
+            print("       Falling back to random split with fixed seed.")
+            train_ids, val_ids, test_ids = create_data_splits(
+                graph_ids, train_ratio, val_ratio, test_ratio, seed
+            )
+    else:
+        # Create splits (same seed → same split as v10 for fair comparison)
+        train_ids, val_ids, test_ids = create_data_splits(
+            graph_ids, train_ratio, val_ratio, test_ratio, seed
+        )
 
     print(f"Splits: train={len(train_ids)}, val={len(val_ids)}, test={len(test_ids)}")
 

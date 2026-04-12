@@ -1,0 +1,163 @@
+======================================================================
+  DEEPFRI SPLIT ALIGNMENT ANALYSIS
+======================================================================
+
+----------------------------------------------------------------------
+STEP 1 - Parse the DeepFRI split files
+----------------------------------------------------------------------
+  Train chains: 29,902
+  Valid chains: 3,323
+  Test  chains: 3,416
+  Total chains: 36,641
+
+  Sample TRAIN: ['2ZPA-A', '2GBB-A', '6H5L-A', '4FB2-A', '4ZV0-B']
+  Sample VALID: ['4MID-A', '2V3B-A', '2DF8-A', '1GOT-G', '2I32-A']
+  Sample TEST:  ['3ONG-B', '1AD3-A', '1FI8-A', '2FWM-X', '2MJW-B']
+
+  Chain overlaps across DeepFRI splits:
+    train ^ valid: 0
+    train ^ test:  0
+    valid ^ test:  0
+
+----------------------------------------------------------------------
+STEP 2 - Parse the annotation file
+----------------------------------------------------------------------
+  Total chains in annotation file:   36,641
+  Total unique PDB IDs (from annot): 32,397
+  Sample chains: ['11AS-A', '154L-A', '155C-A', '16PK-A', '16VP-A']
+
+  Chains with MF annotations: 31,126
+  Chains with BP annotations: 29,563
+  Chains with CC annotations: 16,019
+  Chains WITHOUT CC:          20,622 (56.3%)
+
+----------------------------------------------------------------------
+STEP 3 - DeepFRI split coverage of annotation file
+----------------------------------------------------------------------
+  DeepFRI train: 29,902/29,902 in annotation file (100.00%)
+  DeepFRI valid: 3,323/3,323 in annotation file (100.00%)
+  DeepFRI test: 3,416/3,416 in annotation file (100.00%)
+
+  DeepFRI chains MISSING from annotation file: 0
+  Annotation chains NOT in any DeepFRI split: 0
+
+----------------------------------------------------------------------
+STEP 4 - Convert DeepFRI chain splits to PDB-level
+----------------------------------------------------------------------
+  Unique PDB IDs:
+    Train: 26,829
+    Valid: 3,190
+    Test:  3,020
+    Total: 32,397
+
+  PDB ID overlaps between splits:
+    train ^ test:  276
+      First 10: ['1FFT', '1FI8', '1HZH', '1KF9', '1LPA', '1M4U', '1Q5Q', '1QFW', '1SXJ', '1U6G']
+    train ^ valid: 349
+      First 10: ['1AVO', '1B33', '1B35', '1B8D', '1CI6', '1DII', '1E6V', '1E6Y', '1FLC', '1FMD']
+    valid ^ test:  54
+      First 10: ['1JFI', '2QAG', '3DI2', '3H0G', '3J1O', '3J4Q', '3J6B', '3J9M', '3JAQ', '3JB9']
+
+  WARNING: Details of train^test PDB overlaps (first 10):
+    1FFT: train chains=['1FFT-C', '1FFT-B'], test chains=['1FFT-A']
+    1FI8: train chains=['1FI8-C'], test chains=['1FI8-A']
+    1HZH: train chains=['1HZH-L'], test chains=['1HZH-H']
+    1KF9: train chains=['1KF9-B'], test chains=['1KF9-A']
+    1LPA: train chains=['1LPA-A'], test chains=['1LPA-B']
+    1M4U: train chains=['1M4U-L'], test chains=['1M4U-A']
+    1Q5Q: train chains=['1Q5Q-H'], test chains=['1Q5Q-A']
+    1QFW: train chains=['1QFW-I', '1QFW-L', '1QFW-M', '1QFW-H'], test chains=['1QFW-B']
+    1SXJ: train chains=['1SXJ-A'], test chains=['1SXJ-C', '1SXJ-E', '1SXJ-D', '1SXJ-B']
+    1U6G: train chains=['1U6G-A'], test chains=['1U6G-B']
+
+----------------------------------------------------------------------
+STEP 5 - Compare against my current PDB-level splits
+----------------------------------------------------------------------
+  Total PDB IDs from annotation file (my pipeline input): 32,397
+  My splits (random seed=42, 80/10/10):
+    Train: 25,917
+    Valid: 3,240
+    Test:  3,240
+
+  TEST SET comparison (PDB-level):
+    In BOTH:             300
+    In MY set only:      2,940
+    In DeepFRI set only: 2,720
+    Overlap (Jaccard):   5.0%
+    My->DeepFRI coverage: 300/3240 = 9.3%
+    DeepFRI->My coverage: 300/3020 = 9.9%
+
+  VALID SET comparison (PDB-level):
+    In BOTH:             314
+    In MY set only:      2,926
+    In DeepFRI set only: 2,876
+    Overlap (Jaccard):   5.1%
+    My->DeepFRI coverage: 314/3240 = 9.7%
+    DeepFRI->My coverage: 314/3190 = 9.8%
+
+  TRAIN SET comparison (PDB-level):
+    In BOTH:             21,460
+    In MY set only:      4,457
+    In DeepFRI set only: 5,369
+    Overlap (Jaccard):   68.6%
+    My->DeepFRI coverage: 21460/25917 = 82.8%
+    DeepFRI->My coverage: 21460/26829 = 80.0%
+
+----------------------------------------------------------------------
+STEP 6 - Chain-level test set analysis (DeepFRI official test)
+----------------------------------------------------------------------
+  DeepFRI test chains in annotation file: 3,416/3,416
+
+  Per-ontology coverage in official test set:
+    MF: 3,416/3,416 (100.0%)
+    BP: 3,416/3,416 (100.0%)
+    CC: 3,416/3,416 (100.0%)
+
+  Cross-contamination analysis (my test PDBs in DeepFRI splits):
+    My test PDBs in DeepFRI TRAIN: 2,700/3,240 (83.3%)
+    My test PDBs in DeepFRI VALID: 303/3,240 (9.4%)
+    My test PDBs in DeepFRI TEST:  300/3,240 (9.3%)
+
+----------------------------------------------------------------------
+STEP 7 - Impact assessment
+----------------------------------------------------------------------
+
+  TEST overlap recap:
+    In BOTH:             300
+    In MY set only:      2,940
+    In DeepFRI set only: 2,720
+    Overlap (Jaccard):   5.0%
+    My->DeepFRI coverage: 300/3240 = 9.3%
+    DeepFRI->My coverage: 300/3020 = 9.9%
+
+  a) Can my Fmax be directly compared to DeepFRI/GOBoost?
+     NO. Reasons:
+     - My test set uses random split, not DeepFRI's official split
+     - 2,700/3,240 (83.3%) of my test PDBs
+       are in DeepFRI's TRAINING set -> data leakage relative to their benchmark
+     - Only 300/3,020 (9.9%) PDB overlap between test sets
+
+  b) Minimum change for comparable test set:
+     Option A: Re-evaluate existing model on DeepFRI's test chains ONLY
+       -> Feasible IF proteins have pre-built graphs.
+       -> 2,403 DeepFRI test PDBs were in MY train -> leakage!
+       -> 317 DeepFRI test PDBs were in MY valid
+     Option B: Retrain from scratch using DeepFRI's splits
+       -> Clean comparison but requires full retraining
+     RECOMMENDATION: Option B (retrain) for paper-quality comparison
+       Option A gives rough numbers but IS NOT a clean benchmark
+
+  c) Clean evaluation subset:
+     DeepFRI test PDBs NOT in my train/val: 300/3,020
+     Of those, PDBs also in my annotation file: 300
+     Is this enough? MARGINAL (300 proteins)
+     (Generally ~1000+ proteins is considered a solid test set)
+
+----------------------------------------------------------------------
+STEP 8 - Recommended fix: drop-in replacement for create_data_splits()
+----------------------------------------------------------------------
+  See the create_deepfri_splits() function provided separately.
+
+======================================================================
+  ANALYSIS COMPLETE
+======================================================================
