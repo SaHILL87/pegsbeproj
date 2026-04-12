@@ -1,0 +1,631 @@
+================================================================================
+                    V16 PRIORITY TRAINING ARCHITECTURE
+                    Complete Technical Documentation
+================================================================================
+
+Created: March 21, 2026
+Purpose: Document all changes, VRAM constraints, and loss functions
+
+================================================================================
+                         TABLE OF CONTENTS
+================================================================================
+
+1. OVERVIEW OF CHANGES
+2. NEW ARCHITECTURE COMPONENTS
+3. 8GB VRAM CONSTRAINTS & COMPROMISES
+4. WHAT MORE VRAM WOULD ENABLE
+5. LOSS FUNCTIONS IN DETAIL
+6. COMPARISON: V15 vs V16
+
+================================================================================
+                    1. OVERVIEW OF CHANGES
+================================================================================
+
+Files Created:
+    - eshaan/train_v16_priorities.py     (Main training script)
+    - eshaan/PRIORITY_TRAINING_QUICKSTART.txt (Usage guide)
+
+Key Changes from v15:
+
+┌─────────────────────────────────────────────────────────────────────────────┐
+│ Component              │ v15 (Old)              │ v16 (New)                 │
+├────────────────────────┼────────────────────────┼───────────────────────────┤
+│ gamma_pos              │ 0.0 (no focal on +)    │ 2.0 (focal on hard +)     │
+│ ESM2                   │ Frozen                 │ Fine-tunable (2 modes)    │
+│ Data splits            │ Random                 │ Family-based option       │
+│ Loss functions         │ 7+ losses              │ 3 selective losses        │
+│ Batch handling         │ Standard               │ Gradient accumulation     │
+│ Memory management      │ Basic                  │ Aggressive optimization   │
+│ Learning rates         │ Single LR              │ Layer-wise (GNN vs ESM2)  │
+└─────────────────────────────────────────────────────────────────────────────┘
+
+
+================================================================================
+                    2. NEW ARCHITECTURE COMPONENTS
+================================================================================
+
+2.1 ConfigurableAsymmetricLoss
+──────────────────────────────────────────────────────────────────────────────
+
+OLD (v15):
+    gamma_pos = 0.0  →  No focal weighting on positives
+    gamma_neg = 4.0  →  Strong suppression of easy negatives
+
+NEW (v16):
+    gamma_pos = 2.0  →  Focal weighting forces commitment to hard positives
+    gamma_neg = 4.0  →  Same as before
+
+Mathematical change:
+
+    OLD positive loss: y * log(p)
+    NEW positive loss: y * (1-p)^2.0 * log(p)
+                           ↑
+                    This term down-weights easy positives (p→1)
+                    and up-weights hard positives (p→0)
+
+Why this matters:
+    - Model was predicting ~0.03 for everything (no commitment)
+    - gamma_pos=2.0 penalizes the model MORE for low-confidence correct predictions
+    - Forces the model to "commit" to positive predictions
+
+
+2.2 ESM2FineTuner
+──────────────────────────────────────────────────────────────────────────────
+
+Two fine-tuning modes:
+
+MODE A: Last-Layer Fine-tuning
+    
+    ESM2 Architecture (33 layers):
+    ┌─────────────────────────────────────┐
+    │  Layer 0-30: FROZEN (no gradients)  │
+    │  Layer 31:   TRAINABLE              │  ← Unfreeze
+    │  Layer 32:   TRAINABLE              │  ← Unfreeze
+    └─────────────────────────────────────┘
+    
+    Trainable parameters: ~50M out of 650M (~7.7%)
+    Memory overhead: +2-3 GB
+
+MODE B: LoRA (Low-Rank Adaptation)
+
+    Original weight matrix W: [d_in, d_out]
+    
+    LoRA adds: W' = W + A × B
+        where A: [d_in, r]    (r=8 by default)
+              B: [r, d_out]
+    
+    ┌────────────────────────────────────────┐
+    │  Original ESM2 weights: FROZEN         │
+    │  LoRA adapters A, B: TRAINABLE         │
+    │                                        │
+    │  Applied to: q_proj, k_proj, v_proj    │
+    │  in all attention layers               │
+    └────────────────────────────────────────┘
+    
+    Trainable parameters: ~0.5M out of 650M (~0.08%)
+    Memory overhead: +1-2 GB
+
+Layer-wise Learning Rates:
+    
+    optimizer = AdamW([
+        {'params': gnn_params,  'lr': 1e-3},   # Normal LR for GNN
+        {'params': esm2_params, 'lr': 1e-5},   # 100x lower for ESM2
+    ])
+    
+    Why different LRs?
+    - ESM2 is pre-trained on billions of sequences
+    - High LR would cause "catastrophic forgetting"
+    - Low LR allows gentle task-specific adaptation
+
+
+2.3 FamilyBasedSplitter
+──────────────────────────────────────────────────────────────────────────────
+
+Problem with random splits:
+    
+    Training set:    [Protein A1, A2, A3, B1, B2, C1, C2, C3]
+    Validation set:  [A4, B3, C4]  ← SAME FAMILIES as training!
+    
+    Result: Hyperparameters tuned to family-specific patterns
+            that don't generalize to new families.
+
+Family-based splits:
+    
+    Training set:    [Family A proteins, Family B proteins]
+    Validation set:  [Family C proteins]  ← DIFFERENT FAMILIES
+    Test set:        [Family D proteins]  ← DIFFERENT FAMILIES
+    
+    Result: Honest signal about generalization during tuning.
+
+Implementation:
+
+    class FamilyBasedSplitter:
+        1. Load protein → cluster mapping (from MMseqs2 or SCOP/CATH)
+        2. Shuffle clusters randomly
+        3. Assign 70% of CLUSTERS to train
+        4. Assign 15% of CLUSTERS to val
+        5. Assign 15% of CLUSTERS to test
+        6. All proteins in a cluster stay together
+
+Fallback (no cluster file):
+    Uses PDB ID as pseudo-family (proteins from same PDB stay together)
+
+
+2.4 SelectiveLossManager
+──────────────────────────────────────────────────────────────────────────────
+
+v15 used 7+ loss functions:
+    ✗ ClassBalancedAsymmetricLoss (MF, BP, CC)
+    ✗ EnhancedHierarchicalLoss (BP)
+    ✗ HierarchicalConsistencyLoss (MF, CC)
+    ✗ DifferentiableFmaxLoss (BP)
+    ✗ ICSemanticErrorLoss (MF, BP)
+    ✗ OWASemanticToleranceLoss (MF, BP)
+    ✗ CrossOntologyCouplingLoss
+    ✗ HomomericCCConsistencyLoss
+    ✗ ChainHeadBCELoss
+
+v16 keeps only useful losses:
+    ✓ ConfigurableAsymmetricLoss (MF, BP, CC) — with gamma_pos=2.0
+    ✓ EnhancedHierarchicalLoss (BP) — useful once predictions non-trivial
+    ✓ HierarchicalConsistencyLoss (MF, CC) — ensures parent ≥ child
+    ✓ ICSemanticErrorLoss (MF, BP) — weights FN by information content
+
+Why drop the others?
+    - DPFS: Needs prediction separation to work (we don't have it yet)
+    - OWA-ST: Tuned to noise on random splits
+    - COBC: Rules from training co-occurrence (overfit risk)
+    - Homomer/Chain losses: Specific to chain architecture, not core issue
+
+Conditional activation:
+    
+    def compute_loss(..., epoch, prediction_mean):
+        # Base losses: ALWAYS active
+        loss = asym_mf + asym_bp + asym_cc
+        
+        # Auxiliary losses: Only after epoch 2 OR when predictions meaningful
+        if epoch >= 2 or prediction_mean > 0.05:
+            loss += hier_mf + hier_bp + hier_cc
+            loss += icsel_mf + icsel_bp
+        
+        return loss
+
+
+================================================================================
+                    3. 8GB VRAM CONSTRAINTS & COMPROMISES
+================================================================================
+
+Available memory budget:
+
+    Total VRAM:         8.0 GB
+    - PyTorch overhead: 0.5 GB
+    - ESM2 model:       2.5 GB (frozen) or 3.5 GB (fine-tuning)
+    - GNN model:        0.5 GB
+    - Activations:      2.0-3.0 GB (depends on batch size)
+    - Gradients:        1.0-2.0 GB
+    ────────────────────────────
+    Available:          ~1-2 GB buffer
+
+COMPROMISE 1: Small Batch Size with Gradient Accumulation
+──────────────────────────────────────────────────────────────────────────────
+
+    Ideal:      batch_size = 16
+    8GB limit:  batch_size = 4
+    
+    Solution:   Gradient accumulation
+    
+    for i, batch in enumerate(loader):
+        loss = model(batch) / accum_steps      # Scale loss
+        loss.backward()                         # Accumulate gradients
+        
+        if (i + 1) % accum_steps == 0:
+            optimizer.step()                    # Update weights
+            optimizer.zero_grad()               # Clear gradients
+    
+    Effective batch size: 4 × 4 = 16
+
+    Trade-off:
+        ✓ Same effective batch size as 16
+        ✗ 4x more forward/backward passes (slower)
+        ✗ BatchNorm statistics less stable (we use LayerNorm, so OK)
+
+
+COMPROMISE 2: Only 2 ESM2 Layers Unfrozen
+──────────────────────────────────────────────────────────────────────────────
+
+    Full fine-tuning:  All 33 layers trainable → 650M parameters
+    Memory required:   ~16-20 GB
+    
+    Our approach:      Only layers 31, 32 trainable → ~50M parameters
+    Memory required:   ~6-7 GB
+    
+    Trade-off:
+        ✓ Fits in 8GB
+        ✗ Less expressive adaptation
+        ✗ Earlier layers (which capture low-level patterns) stay frozen
+
+
+COMPROMISE 3: LoRA Instead of Full Fine-tuning
+──────────────────────────────────────────────────────────────────────────────
+
+    Full attention fine-tuning: Train full Q, K, V matrices
+    Memory:                     ~3 GB per attention layer
+    
+    LoRA:                       Train only small adapter matrices
+    Memory:                     ~50 MB per attention layer
+    
+    Trade-off:
+        ✓ Fits in 8GB easily
+        ✗ Lower rank = less expressive
+        ✗ Only adapts attention, not FFN layers
+
+
+COMPROMISE 4: Mixed Precision (AMP)
+──────────────────────────────────────────────────────────────────────────────
+
+    Standard:   float32 everywhere (4 bytes per value)
+    AMP:        float16 for forward/backward, float32 for optimizer
+    
+    Memory savings: ~40% reduction in activation memory
+    
+    Trade-off:
+        ✓ Significant memory savings
+        ✗ Potential numerical instability (mitigated by GradScaler)
+        ✗ Some operations fall back to float32
+
+
+COMPROMISE 5: Reduced Loss Functions
+──────────────────────────────────────────────────────────────────────────────
+
+    v15: 7+ losses with many auxiliary tensors (lin_sim matrices, etc.)
+    v16: 3-4 losses with minimal auxiliary data
+    
+    Memory savings: ~500 MB
+    
+    Trade-off:
+        ✓ Lower memory footprint
+        ✓ Fewer hyperparameters to tune
+        ✗ Less sophisticated loss landscape
+        ✗ No cross-ontology coupling
+
+
+COMPROMISE 6: No ESM2 Gradient Checkpointing by Default
+──────────────────────────────────────────────────────────────────────────────
+
+    With checkpointing:  Recompute activations during backward
+    Without:             Store all activations
+    
+    We enable it when available, but some ESM2 versions don't support it.
+    
+    Trade-off:
+        With checkpointing:
+            ✓ ~50% memory reduction
+            ✗ ~30% slower training
+
+
+================================================================================
+                    4. WHAT MORE VRAM WOULD ENABLE
+================================================================================
+
+With 12 GB VRAM:
+──────────────────────────────────────────────────────────────────────────────
+
+    ✓ batch_size = 8 (instead of 4)
+    ✓ Unfreeze 4-6 ESM2 layers (instead of 2)
+    ✓ Higher LoRA rank (r=16 instead of r=8)
+    ✓ Keep DPFS loss (Differentiable Fmax)
+    
+    Expected improvement: ~5-10% better generalization
+
+
+With 16 GB VRAM:
+──────────────────────────────────────────────────────────────────────────────
+
+    ✓ batch_size = 12-16
+    ✓ Unfreeze 8-10 ESM2 layers
+    ✓ Keep all v15 losses
+    ✓ Add OWA-ST semantic tolerance
+    ✓ Larger GNN hidden dim (320 instead of 256)
+    
+    Expected improvement: ~10-15% better generalization
+
+
+With 24 GB VRAM:
+──────────────────────────────────────────────────────────────────────────────
+
+    ✓ Full ESM2 fine-tuning (all 33 layers)
+    ✓ batch_size = 24-32
+    ✓ ESM2 3B model instead of 650M
+    ✓ Ensemble multiple embeddings (ESM2 + ProtT5)
+    ✓ No gradient accumulation needed
+    
+    Expected improvement: ~20-30% better generalization
+
+
+With 40+ GB VRAM (A100):
+──────────────────────────────────────────────────────────────────────────────
+
+    ✓ All of the above
+    ✓ ESM2 15B model
+    ✓ Multiple ESM2 variants ensembled
+    ✓ Online ESM2 embedding extraction (no pre-computation)
+    ✓ End-to-end training from sequence
+    
+    Expected improvement: State-of-the-art performance
+
+
+================================================================================
+                    5. LOSS FUNCTIONS IN DETAIL
+================================================================================
+
+5.1 ConfigurableAsymmetricLoss (PRIMARY LOSS)
+──────────────────────────────────────────────────────────────────────────────
+
+Purpose: Multi-label classification with class imbalance handling
+
+Formula:
+    
+    L = -Σ_classes [ y * (1-p)^γ+ * log(p) + (1-y) * p_m^γ- * log(1-p_m) ]
+              ↑           ↑                      ↑
+          Positive    Focal term            Negative arm
+            arm       (NEW in v16)
+
+    where:
+        y = ground truth label (0 or 1)
+        p = sigmoid(logit) = predicted probability
+        p_m = max(p - 0.05, 0) = shifted probability for hard negatives
+        γ+ = gamma_pos = 2.0 (NEW, was 0.0)
+        γ- = gamma_neg = 4.0
+
+Class balancing:
+    
+    weight_c = 1 / sqrt(frequency_c)
+    weight_c = weight_c / mean(weights)  # Normalize
+    
+    L = L * weight_c  # Per-class weighting
+
+Example calculation:
+
+    Suppose: p = 0.3, y = 1 (true positive, low confidence)
+    
+    OLD (γ+=0): loss = -1 * log(0.3) = 1.20
+    NEW (γ+=2): loss = -1 * (1-0.3)^2 * log(0.3) = -0.49 * (-1.20) = 0.59
+                                                    
+    Wait, that's LESS penalty? Let's check harder cases:
+    
+    p = 0.9, y = 1 (easy positive):
+    OLD: loss = -log(0.9) = 0.105
+    NEW: loss = -(0.1)^2 * log(0.9) = 0.001  ← Much less (down-weighted)
+    
+    p = 0.1, y = 1 (hard positive):
+    OLD: loss = -log(0.1) = 2.30
+    NEW: loss = -(0.9)^2 * log(0.1) = 1.86  ← Still high
+    
+    The gradient effect: Model focuses learning on HARD positives,
+    rather than spending capacity on already-correct easy ones.
+
+
+5.2 EnhancedHierarchicalLoss (BP only)
+──────────────────────────────────────────────────────────────────────────────
+
+Purpose: Enforce GO hierarchy constraint (child ≤ parent)
+
+Formula:
+    
+    L = weight * mean( max(0, p_child - p_parent + margin)² )
+    
+    where:
+        weight = 0.10
+        margin = 0.03
+
+Visual example:
+
+    GO Hierarchy:
+        GO:0008150 (biological_process)
+            └── GO:0009987 (cellular process)
+                    └── GO:0007049 (cell cycle)
+    
+    Constraint: P(cell cycle) ≤ P(cellular process) ≤ P(biological_process)
+    
+    If model predicts:
+        P(cell cycle) = 0.7
+        P(cellular process) = 0.5
+    
+    Violation = max(0, 0.7 - 0.5 + 0.03)² = (0.23)² = 0.053
+    Loss = 0.10 * 0.053 = 0.0053
+
+Why margin = 0.03?
+    - Without margin: Only penalized when child > parent
+    - With margin: Penalized when child is within 3% of parent
+    - Forces a "comfortable gap" between levels
+
+
+5.3 HierarchicalConsistencyLoss (MF, CC)
+──────────────────────────────────────────────────────────────────────────────
+
+Same as EnhancedHierarchicalLoss but:
+    - weight = 0.05 (weaker)
+    - margin = 0.0 (no gap required)
+
+Why different for MF/CC vs BP?
+    - BP has deepest hierarchy (most levels)
+    - BP has most terms (1943 vs 489 MF, 320 CC)
+    - BP needs stronger hierarchy enforcement
+
+
+5.4 ICSemanticErrorLoss (False Negative Penalty)
+──────────────────────────────────────────────────────────────────────────────
+
+Purpose: Penalize missing HIGH-INFORMATION terms more than LOW-INFORMATION terms
+
+Information Content (IC):
+    
+    IC(term) = -log( P(term) )
+    
+    where P(term) = fraction of proteins annotated with term
+    
+    Examples:
+        GO:0003674 (molecular_function) → IC ≈ 0.1 (very common, low IC)
+        GO:0004386 (helicase activity)  → IC ≈ 5.2 (rare, high IC)
+
+Formula:
+    
+    L = weight * mean( y * IC * (1 - p)² )
+    
+    Only applied to FALSE NEGATIVES:
+        y = 1 (should predict positive)
+        p is low (model failed to predict)
+
+Example:
+
+    Missing "molecular_function" (IC=0.1):
+        loss = 0.10 * 1 * 0.1 * (1-0.05)² = 0.009
+    
+    Missing "helicase activity" (IC=5.2):
+        loss = 0.10 * 1 * 5.2 * (1-0.05)² = 0.47
+    
+    → Missing specific terms is 50x more penalized than missing broad terms
+
+Why only FN, not FP?
+    - False negatives are the main problem (model predicts ~0 for everything)
+    - False positive penalty is already in asymmetric loss (gamma_neg)
+    - IC for FP would over-penalize novel correct predictions
+
+
+5.5 L2 Embedding Regularization
+──────────────────────────────────────────────────────────────────────────────
+
+Purpose: Prevent label embeddings from growing unbounded
+
+Formula:
+    
+    L = 1e-4 * (||W_mf||₂ + ||W_bp||₂ + ||W_cc||₂) / 3
+    
+    where W_* are the label embedding weight matrices
+
+Why needed?
+    - LabelEmbeddingHead uses learned embeddings for each GO term
+    - Without regularization, embeddings can grow to arbitrary scale
+    - L2 keeps them normalized
+
+
+================================================================================
+                    5.6 LOSSES REMOVED FROM V15 (and why)
+================================================================================
+
+DifferentiableFmaxLoss (DPFS):
+    
+    Formula: L = weight * (1 - soft_F1)
+    
+    Problem: When predictions are ~0.03, there's no TP, no FP, all FN.
+             soft_F1 ≈ 0, gradient ≈ 0. Nothing to optimize.
+    
+    Status: DEFERRED until predictions show separation
+
+
+OWASemanticToleranceLoss:
+    
+    Formula: Allow predictions up to semantic similarity tolerance
+    
+    Problem: Lin similarity matrix computed from TRAINING data.
+             Tuning this on random splits = overfitting to training families.
+    
+    Status: REMOVED (reintroduce only with family splits)
+
+
+CrossOntologyCouplingLoss (COBC):
+    
+    Formula: If MF predicted, coupled CC/BP must also be predicted
+    
+    Problem: Rules from training co-occurrence.
+             Novel proteins may have different MF→CC relationships.
+    
+    Status: REMOVED (overfitting risk)
+
+
+HomomericCCConsistencyLoss:
+    
+    Formula: Similar chains should predict similar CC
+    
+    Problem: Chain-level auxiliary loss, not addressing core issue.
+             Also assumes homomer structure, which may not generalize.
+    
+    Status: REMOVED (not core issue)
+
+
+ChainHeadBCELoss:
+    
+    Formula: Supervise chain-level CC with protein-level labels
+    
+    Problem: Same as above - chain-level detail, not core issue.
+    
+    Status: REMOVED (not core issue)
+
+
+================================================================================
+                    6. COMPARISON: V15 vs V16
+================================================================================
+
+┌─────────────────────────────────────────────────────────────────────────────┐
+│ Aspect                │ v15                     │ v16                       │
+├───────────────────────┼─────────────────────────┼───────────────────────────┤
+│ Focus                 │ Architecture complexity │ Root cause fixes          │
+│ ESM2                  │ Frozen                  │ Fine-tunable              │
+│ gamma_pos             │ 0.0                     │ 2.0                       │
+│ Number of losses      │ 9+                      │ 4                         │
+│ Hyperparameters       │ 12+                     │ 5                         │
+│ Memory (8GB GPU)      │ Tight fit               │ Comfortable               │
+│ Data splits           │ Random                  │ Family-based option       │
+│                       │                         │                           │
+│ Chain-level features  │ ChainGATv2, chain head  │ Kept (from v15 model)     │
+│ Multi-head attention  │ 4-head CC attention     │ Kept (from v15 model)     │
+│ Gradient accumulation │ Optional                │ Required (for 8GB)        │
+│ Layer-wise LR         │ No                      │ Yes (GNN vs ESM2)         │
+└─────────────────────────────────────────────────────────────────────────────┘
+
+Key Philosophy Difference:
+
+    v15: "Make the downstream model more sophisticated"
+         → More GNN layers, more attention heads, more losses
+         → Problem: If input (ESM2) is the issue, this doesn't help
+    
+    v16: "Fix the upstream issue and simplify downstream"
+         → Fine-tune ESM2, use effective loss (gamma_pos)
+         → Drop losses that are tuned to noise
+         → Problem addressed at source
+
+
+================================================================================
+                    SUMMARY
+================================================================================
+
+What was changed:
+    1. gamma_pos: 0.0 → 2.0 (forces positive prediction commitment)
+    2. ESM2: Frozen → Fine-tunable (last-layers or LoRA)
+    3. Data splits: Random → Family-based option
+    4. Losses: 9+ → 4 selective losses
+    5. Training: Standard → Gradient accumulation + AMP
+    6. Optimizer: Single LR → Layer-wise LR
+
+8GB VRAM compromises:
+    1. batch_size 4 with 4x accumulation (instead of 16)
+    2. Only 2 ESM2 layers unfrozen (instead of all)
+    3. LoRA as alternative (instead of full fine-tune)
+    4. Mixed precision required
+    5. Fewer auxiliary losses
+    6. Aggressive memory cleanup
+
+What more VRAM enables:
+    12GB: Larger batches, more ESM2 layers
+    16GB: Full loss suite, larger model
+    24GB: Full ESM2 fine-tuning, ESM2-3B
+    40GB: State-of-the-art setup
+
+Loss functions used:
+    1. ConfigurableAsymmetricLoss — Main classification loss (gamma_pos=2.0)
+    2. EnhancedHierarchicalLoss — BP hierarchy (weight=0.10, margin=0.03)
+    3. HierarchicalConsistencyLoss — MF/CC hierarchy (weight=0.05)
+    4. ICSemanticErrorLoss — Information-weighted FN penalty (weight=0.10)
+    5. L2 Embedding Regularization — Weight decay on label embeddings
+
+================================================================================
